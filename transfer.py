@@ -7,6 +7,7 @@ import os
 import re
 import sys
 import time
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
@@ -15,6 +16,7 @@ import spotipy
 import tidalapi
 from dotenv import load_dotenv
 from spotipy.oauth2 import SpotifyOAuth
+from tidalapi.exceptions import ObjectNotFound
 
 BASE_DIR = Path(__file__).resolve().parent
 ENV_FILE = BASE_DIR / ".env"
@@ -26,22 +28,24 @@ UNMATCHED_FILE = BASE_DIR / "unmatched.csv"
 TIDAL_SESSION_FILE = BASE_DIR / "tidal_session.json"
 SCOPES = "user-library-read user-follow-read playlist-read-private playlist-read-collaborative"
 WORKERS = 6  # parallel Tidal lookups; need to lower this (e.g. 3) if we ever see rate-limit errors
-REDIRECT_URI = "http://127.0.0.1:8888/callback" 
+REDIRECT_URI = "http://127.0.0.1:8888/callback"
 
 
 # ---------- helpers ----------
 def norm(s: str) -> str:
-    s = (s or "").lower()
-    s = re.sub(r"\(.*?\)|\[.*?\]", " ", s)          
-    s = re.sub(r"\s-\s.*$", "", s)                   
-    return re.sub(r"[^a-z0-9]+", "", s)
+    s = unicodedata.normalize("NFKD", s or "").casefold()
+    s = re.sub(r"\(.*?\)|\[.*?\]", " ", s)
+    s = re.sub(r"\s-\s.*$", "", s)
+    return re.sub(r"[\W_]+", "", s)
 
 
 def retry(fn, *args, tries=5, **kwargs):
     for i in range(tries):
         try:
             return fn(*args, **kwargs)
-        except Exception as e:  # network hiccups / rate limits
+        except ObjectNotFound:  # a definite answer, so retrying won't help
+            raise
+        except Exception:  # network hiccups / rate limits
             if i == tries - 1:
                 raise
             time.sleep(2 ** i)
@@ -149,7 +153,7 @@ def match_track(tidal, t):
     isrc = (t.get("external_ids") or {}).get("isrc")
     if isrc and hasattr(tidal, "get_tracks_by_isrc"):
         try:
-            res = retry(tidal.get_tracks_by_isrc, isrc)
+            res = retry(tidal.get_tracks_by_isrc, isrc.upper())
             if res:
                 return res[0].id
         except Exception:
@@ -158,7 +162,7 @@ def match_track(tidal, t):
     res = retry(tidal.search, f"{t['name']} {artist}", models=[tidalapi.media.Track], limit=10)
     for cand in res.get("tracks", []):
         same_title = norm(cand.name) == norm(t["name"])
-        same_artist = norm(cand.artist.name) == norm(artist)
+        same_artist = norm(cand.artist.name) in [norm(a["name"]) for a in t["artists"]]
         close_len = abs((cand.duration or 0) - t["duration_ms"] / 1000) <= 5
         if same_title and same_artist and close_len:
             return cand.id
