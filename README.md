@@ -1,3 +1,12 @@
+# What I've changed
+
+This is a fork of [MarkVsudo/Spotify-To-Tidal](https://github.com/MarkVsudo/Spotify-To-Tidal) with a few fixes I needed while moving my own library. They're all in `transfer.py`:
+
+- **Lowercase ISRCs:** Spotify sometimes returns an ISRC in lowercase, which Tidal rejects as invalid. ISRCs are now converted to uppercase before the lookup.
+- **Songs with several artists:** the text search only compared Spotify's first artist with Tidal's main artist, so a song was missed if the two services listed them in a different order. Tidal's main artist can now match any of the artists on Spotify.
+- **Non-Latin names:** anything outside a-z and 0-9 was removed before comparing names, so two different Japanese titles could look identical. Letters from all alphabets are now kept, and accents are ignored, so "Café" matches "Cafe".
+- **Retries:** when Tidal said something didn't exist, the app still tried five times over about 15 seconds. It now stops after the first "not found". Other errors, like network problems and rate limits, are still retried.
+
 # Spotify → Tidal Transfer
 
 **Move your whole music library to Tidal in minutes, not weekends.**
